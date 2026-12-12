@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Same Boat</title>
+<style>
+  :root { --bg:#0e1a2b; --card:#16263d; --ink:#eef3fa; --mute:#8fa3bd; --accent:#5ec2e8; --me:#2f7fb0; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; background:var(--bg); color:var(--ink); min-height:100vh; }
+  main { max-width:760px; margin:0 auto; padding:48px 20px; }
+  .screen { display:none; } .screen.on { display:block; }
+  h1 { font-size:clamp(3rem,10vw,5.5rem); margin:0 0 8px; letter-spacing:-.03em; line-height:1; }
+  .lede { color:var(--mute); font-size:1.15rem; max-width:34em; margin:0 0 36px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:12px; }
+  .boat { background:var(--card); border:1px solid #233a58; border-radius:14px; padding:18px 16px; color:inherit; font:inherit; text-align:left; cursor:pointer; transition:transform .15s,border-color .15s; }
+  .boat:hover,.boat:focus-visible { transform:translateY(-2px); border-color:var(--accent); outline:none; }
+  .boat b { display:block; font-size:1.05rem; margin-bottom:6px; }
+  .boat span { color:var(--mute); font-size:.9rem; }
+  .boat span::before { content:""; display:inline-block; width:7px; height:7px; border-radius:50%; background:#3ddc84; margin-right:6px; vertical-align:middle; }
+  .status { color:var(--mute); font-size:.85rem; margin-top:24px; }
+  button.btn { font:inherit; border:0; border-radius:10px; padding:10px 18px; cursor:pointer; background:#233a58; color:var(--ink); }
+  button.btn.primary { background:var(--accent); color:#06121f; font-weight:600; }
+  button.btn:disabled { opacity:.4; cursor:default; }
+  /* waiting */
+  #wait { text-align:center; padding-top:10vh; }
+  .sea { position:relative; height:140px; overflow:hidden; margin-bottom:24px; }
+  .sail { font-size:72px; display:inline-block; animation:bob 3s ease-in-out infinite; }
+  .wave { position:absolute; left:-50%; right:-50%; bottom:0; height:40px; background:repeating-radial-gradient(circle at 20px -10px,transparent 0 22px,#1f4d73 23px 40px); background-size:40px 40px; opacity:.6; animation:drift 6s linear infinite; }
+  @keyframes bob { 0%,100% { transform:translateY(0) rotate(-4deg); } 50% { transform:translateY(-12px) rotate(4deg); } }
+  @keyframes drift { to { transform:translateX(40px); } }
+  @media (prefers-reduced-motion:reduce) { .sail,.wave { animation:none; } }
+  #wait p { font-size:1.2rem; margin:0 0 24px; }
+  /* chat */
+  #chat.on { display:flex; flex-direction:column; height:calc(100vh - 96px); }
+  .bar { display:flex; align-items:center; gap:10px; padding-bottom:12px; border-bottom:1px solid #233a58; }
+  .bar .title { flex:1; font-weight:600; }
+  .timer { font-variant-numeric:tabular-nums; font-size:1.3rem; font-weight:700; color:var(--accent); }
+  .timer.low { color:#ff8a65; }
+  #log { flex:1; overflow-y:auto; padding:16px 0; display:flex; flex-direction:column; gap:8px; }
+  .m { max-width:78%; padding:9px 13px; border-radius:16px; white-space:pre-wrap; word-wrap:break-word; }
+  .m.them { background:var(--card); align-self:flex-start; border-bottom-left-radius:4px; }
+  .m.me { background:var(--me); align-self:flex-end; border-bottom-right-radius:4px; }
+  .m.sys { align-self:center; color:var(--mute); font-size:.9rem; text-align:center; background:none; }
+  #typing { color:var(--mute); font-size:.85rem; height:1.4em; }
+  form { display:flex; gap:8px; }
+  form input { flex:1; font:inherit; padding:12px 14px; border-radius:10px; border:1px solid #233a58; background:var(--card); color:var(--ink); }
+  form input:focus { outline:2px solid var(--accent); border-color:transparent; }
+</style>
+</head>
+<body>
+<main>
+  <section id="home" class="screen on">
+    <h1>Same boat.</h1>
+    <p class="lede">Pick what you're doing right now. We'll match you with a stranger doing the exact same thing, for 10 minutes. No names, no accounts, nothing saved.</p>
+    <div class="grid" id="grid"></div>
+    <p class="status" id="conn">Connecting…</p>
+  </section>
+
+  <section id="wait" class="screen">
+    <div class="sea"><span class="sail" aria-hidden="true">⛵</span><div class="wave"></div></div>
+    <p id="waitText"></p>
+    <button class="btn" id="cancel">Cancel</button>
+  </section>
+
+  <section id="chat" class="screen">
+    <div class="bar">
+      <span class="title" id="chatTitle"></span>
+      <span class="timer" id="timer">10:00</span>
+      <button class="btn" id="next">Next</button>
+      <button class="btn" id="leave">Leave</button>
+    </div>
+    <div id="log" aria-live="polite"></div>
+    <div id="typing"></div>
+    <form id="form" autocomplete="off">
+      <input id="input" maxlength="500" placeholder="Say hi…" aria-label="Message">
+      <button class="btn primary" id="send">Send</button>
+    </form>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const BOAT_EMOJI = { "Can't sleep":'🌙', 'Revising':'📚', 'Eating alone':'🍜', 'On a train':'🚆', 'Bored at work':'💼', 'Gaming':'🎮', 'Heartbroken':'💔', 'Just moved somewhere new':'📦' };
+let ws, boats = [], boat = null, endsAt = 0, offset = 0, live = false, tick, typingOff, typingSent = false;
+
+const show = id => document.querySelectorAll('.screen').forEach(s => s.classList.toggle('on', s.id === id));
+const send = m => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+const lower = b => b.charAt(0).toLowerCase() + b.slice(1);
+
+function line(text, who) {
+  const d = document.createElement('div');
+  d.className = 'm ' + who; d.textContent = text;
+  $('log').appendChild(d); $('log').scrollTop = $('log').scrollHeight;
+}
+
+function renderGrid(counts) {
+  const g = $('grid');
+  if (!g.children.length) boats.forEach(b => {
+    const btn = document.createElement('button');
+    btn.className = 'boat'; btn.dataset.boat = b;
+    btn.innerHTML = '<b></b><span></span>';
+    btn.querySelector('b').textContent = (BOAT_EMOJI[b] || '⛵') + ' ' + b;
+    btn.onclick = () => { boat = b; send({ type: 'join', boat: b }); };
+    g.appendChild(btn);
+  });
+  for (const btn of g.children) {
+    const n = counts[btn.dataset.boat] || 0;
+    btn.querySelector('span').textContent = n + (n === 1 ? ' person' : ' people') + ' in this boat';
+  }
+}
+
+function setLive(on) {
+  live = on;
+  $('input').disabled = $('send').disabled = !on;
+  if (on) $('input').focus();
+}
+
+function startTimer() {
+  clearInterval(tick);
+  const draw = () => {
+    const left = Math.max(0, endsAt - (Date.now() + offset));
+    const s = Math.ceil(left / 1000);
+    $('timer').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    $('timer').classList.toggle('low', s <= 60);
+    if (!left) clearInterval(tick);
+  };
+  draw(); tick = setInterval(draw, 250);
+}
+
+function setTyping(on) {
+  if (on === typingSent) return;
+  typingSent = on; send({ type: 'typing', on });
+}
+
+function connect() {
+  ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+  ws.onopen = () => { $('conn').textContent = ''; };
+  ws.onclose = () => {
+    $('conn').textContent = 'Reconnecting…';
+    if (!$('home').classList.contains('on')) { show('home'); }
+    clearInterval(tick); setTimeout(connect, 1500);
+  };
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    switch (m.type) {
+      case 'hello': boats = m.boats; renderGrid(m.counts); break;
+      case 'counts': renderGrid(m.counts); break;
+      case 'waiting':
+        $('waitText').textContent = 'Looking for someone else who\'s ' + lower(m.boat) + '…';
+        show('wait'); break;
+      case 'matched':
+        offset = m.now - Date.now(); endsAt = m.endsAt;
+        $('log').textContent = ''; $('typing').textContent = '';
+        $('chatTitle').textContent = (BOAT_EMOJI[m.boat] || '⛵') + ' ' + m.boat;
+        show('chat');
+        line('You\'re both ' + lower(m.boat) + '. You have 10 minutes.', 'sys');
+        setLive(true); startTimer(); break;
+      case 'msg': $('typing').textContent = ''; line(m.text, 'them'); break;
+      case 'typing':
+        $('typing').textContent = m.on ? 'Stranger is typing…' : ''; break;
+      case 'slow': line('Slow down a little.', 'sys'); break;
+      case 'ended':
+        setLive(false); $('typing').textContent = ''; clearInterval(tick);
+        if (m.reason === 'time') { $('timer').textContent = '0:00'; line('Time\'s up. Hit Next to meet someone else in this boat.', 'sys'); }
+        else if (m.reason === 'left') line('The stranger left. Hit Next to find someone else.', 'sys');
+        break;
+    }
+  };
+}
+
+$('form').onsubmit = e => {
+  e.preventDefault();
+  const text = $('input').value.trim();
+  if (!text || !live) return;
+  send({ type: 'msg', text }); line(text, 'me');
+  $('input').value = ''; setTyping(false);
+};
+$('input').oninput = () => {
+  setTyping(!!$('input').value);
+  clearTimeout(typingOff); typingOff = setTimeout(() => setTyping(false), 3000);
+};
+$('next').onclick = () => { setLive(false); setTyping(false); send({ type: 'next' }); };
+$('leave').onclick = () => { send({ type: 'leave' }); clearInterval(tick); show('home'); };
+$('cancel').onclick = () => { send({ type: 'cancel' }); show('home'); };
+
+connect();
+</script>
+</body>
+</html>
